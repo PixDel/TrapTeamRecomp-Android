@@ -79,11 +79,20 @@ set(TRAPTEAMRECOMP_SOURCES
 
 if(WIN32)
     add_executable(trapteamrecompiled WIN32 ${TRAPTEAMRECOMP_SOURCES})
+elseif(ANDROID)
+    # Android: the game is libmain.so, which SDL's SDLActivity loads and runs (SDL_main).
+    add_library(trapteamrecompiled SHARED ${TRAPTEAMRECOMP_SOURCES})
+    set_target_properties(trapteamrecompiled PROPERTIES OUTPUT_NAME main)
 else()
     add_executable(trapteamrecompiled ${TRAPTEAMRECOMP_SOURCES})
 endif()
 
 rexglue_setup_target(trapteamrecompiled GPU_PLUGINS xenos)
+if(ANDROID AND TARGET trapteamrecompiled_recomp)
+    # The NDK turns on -fstack-protector-strong and _FORTIFY_SOURCE for everything; in the
+    # recompiled game code (huge functions with local buffers) the checks cost time on every call.
+    target_compile_options(trapteamrecompiled_recomp PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
+endif()
 
 # The developer kit (a separate private repository, tsapZ/SkylandersDevKit): level loading and
 # level sweeps for test runs. Built only into a developer build folder (a local
@@ -108,6 +117,16 @@ endif()
 
 target_link_libraries(trapteamrecompiled PRIVATE skylanders_portal_rex skylanders_alchemy)
 # The exe's icon: the game's logo from the owner's disc (rom/nxeart), made at build time (#9).
+# NativeXRenderer (experimental): draws the game's D3D calls natively instead of emulating Xenos. Off unless
+# TRAPTEAM_NATIVE_X_RENDERER_DIR points at a checkout of it; the game side is src/native_x_renderer_trapteam.cpp.
+set(TRAPTEAM_NATIVE_X_RENDERER_DIR "" CACHE PATH "A NativeXRenderer checkout to build in (empty: none)")
+if(TRAPTEAM_NATIVE_X_RENDERER_DIR)
+    add_subdirectory("${TRAPTEAM_NATIVE_X_RENDERER_DIR}" "${CMAKE_BINARY_DIR}/native_x_renderer")
+    target_sources(trapteamrecompiled PRIVATE src/native_x_renderer_trapteam.cpp)
+    target_compile_definitions(trapteamrecompiled PRIVATE TRAPTEAM_NATIVE_X_RENDERER=1)
+    target_link_libraries(trapteamrecompiled PRIVATE native_x_renderer)
+    native_x_renderer_copy_runtime(trapteamrecompiled)
+endif()
 skylanders_game_icon(trapteamrecompiled "${CMAKE_CURRENT_SOURCE_DIR}/rom")
 
 # --- Pinned game executable -------------------------------------------------
