@@ -276,3 +276,9 @@ registers = ["r11"]
 address = 0x824A3B9C
 name = "MovieEndCheckHook"
 registers = ["r31"]
+
+# The render thread's wait for the GPU sleeps between its reads (src/hooks/gpu_wait_hook.cpp).
+[[midasm_hook]]
+address = 0x823EE48C
+name = "GpuFrameWaitSpinHook"
+registers = ["r8"]
