@@ -52,22 +52,9 @@ REX_HOOK_RAW(sub_82537208) {
   __imp__sub_82537208(ctx, base);
 }
 
-// Resolve 0x8253D9D0 (SSA 0x822A1560: 82 %): level in r8, the clear color in r9 (SSA: slice r9, clear color r10).
-REX_EXTERN(__imp__sub_8253D9D0);
-REX_HOOK_RAW(sub_8253D9D0) {
-  if (!::native_x_renderer::detail::g_hooks_active) [[likely]] {
-    __imp__sub_8253D9D0(ctx, base);
-    return;
-  }
-  const uint64_t r9 = ctx.r9.u64, r10 = ctx.r10.u64;
-  ctx.r10.u64 = r9;
-  ctx.r9.u64 = 0;
-  ::native_x_renderer::detail::Enter(::native_x_renderer::Call::kResolve, ctx, base);
-  ctx.r9.u64 = r9;
-  ctx.r10.u64 = r10;
-  __imp__sub_8253D9D0(ctx, base);
-  ::native_x_renderer::detail::Leave(::native_x_renderer::Call::kResolve, ctx, base);
-}
+// Resolve (0x8253D9D0) is not hooked: the command processor's resolves are what the register mode uses, in the
+// GPU's order. Hooked, the call told NativeXRenderer of a resolve ahead of the draws before it, and the frame's last
+// pass read the scene's address after the depth was resolved there (red and green depth bands, 2026-11-30).
 
 namespace trapteamrecomp {
 
