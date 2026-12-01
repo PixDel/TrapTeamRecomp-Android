@@ -127,6 +127,14 @@ class TrapteamrecompApp : public rex::ReXApp {
     // (2026-12-01; Trap Team: 640x384 41-45, 480x288 47-51, the most it reaches FPS). The menu changes it; a size already chosen stays.
     SetDefaultIfUnset("scene_size", "480x288");
     SetDefaultIfUnset("menu_scale", "1.15");
+    // Frame generation (Lossless Scaling, Menu > Graphics): one computed frame between two real ones, presented a
+    // refresh apart, so it needs the game at half the display's 60 Hz: with it on, the 30 FPS cap. Its motion
+    // estimation at half resolution (Ayn Thor, 2026-12-01: Trap Team 26-29 instead of 24-26 real FPS at 1.0; the
+    // native renderer runs it too, NativeXRenderer D161).
+    SetDefaultIfUnset("frame_generation_flow_scale", "0.5");
+    if (std::atoi(rex::cvar::GetFlagByName("frame_generation").c_str()) >= 2) {
+      rex::cvar::SetFlagByName("frame_rate_limit", "30");
+    }
     // Mesa Turnip without tiling (TU_DEBUG=sysmem): the native renderer's many render passes each load and store their
     // targets in the tiled mode, and the GPU was the limit at 99 % of its top clock. Ayn Thor, 2026-12-01: Swap Force
     // 27.5 -> 24.4 ms a frame at the original 3D size (tiled throughout: 33.5), Trap Team 25-27 -> 30-32 FPS.
