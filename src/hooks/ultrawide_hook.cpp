@@ -84,7 +84,9 @@ namespace trapteamrecomp {
 
 // Whether the picture should fill a wider window (the presenter then must not letterbox).
 bool UltrawideActive() {
-  return REXCVAR_GET(ultrawide_fov) && WindowAspect() > kGameAspect * 1.01;
+  // Wider than 16:9 (ultrawide, a phone at 20:9), or taller (a tablet at 16:10: more to see above and below).
+  const double aspect = WindowAspect();
+  return REXCVAR_GET(ultrawide_fov) && aspect > 0 && std::abs(aspect / kGameAspect - 1.0) > 0.01;
 }
 
 
@@ -117,7 +119,13 @@ void UltrawideFovHook(PPCRegister& f1, PPCRegister& f2, PPCRegister& f3) {
   }
   if (!trapteamrecomp::UltrawideActive() || f3.f64 <= 0) return;
   const double wide = WindowAspect();
-  if (wide <= f3.f64) return;
+  if (std::abs(wide - f3.f64) < 1e-3) return;
+  if (wide < f3.f64) {
+    // A taller window (16:10): the same horizontal FOV, more to see above and below ("Vert+").
+    if (f1.f64 < 0 && f2.f64 > 0) f2.f64 = double(float(2.0 * std::atan(std::tan(f2.f64 * 0.5) * f3.f64 / wide)));
+    f3.f64 = double(float(wide));
+    return;
+  }
   const double scale = wide / f3.f64;
   if (f1.f64 >= 0) {
     // Same vertical FOV: tan(h'/2) = tan(h/2) * scale.
