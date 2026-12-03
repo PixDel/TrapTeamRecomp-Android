@@ -58,9 +58,25 @@ REX_HOOK_RAW(sub_82537208) {
   __imp__sub_82537208(ctx, base);
 }
 
-// Resolve (0x8253D9D0) is not hooked: the command processor's resolves are what the register mode uses, in the
-// GPU's order. Hooked, the call told NativeXRenderer of a resolve ahead of the draws before it, and the frame's last
-// pass read the scene's address after the depth was resolved there (red and green depth bands, 2026-11-30).
+// Resolve (0x8253D9D0, Giants' 0x823DED00): the command processor's resolves are what the register mode draws, in
+// the GPU's order (with the calls path, the hooked call told NativeXRenderer of a resolve ahead of the draws before
+// it: red and green depth bands, 2026-11-30). The register mode only notes the call, its command buffer range, its
+// callers, for the copy's upscale point (DLSS / FSR 3.1, D170); without the texture (r6 = 0): its fetch constant,
+// noted ahead of the GPU, would stand for a later copy to the same address in another format (the picture broke,
+// 2026-12-03).
+REX_EXTERN(__imp__sub_8253D9D0);
+REX_HOOK_RAW(sub_8253D9D0) {
+  if (!::native_x_renderer::detail::g_hooks_active) [[likely]] {
+    __imp__sub_8253D9D0(ctx, base);
+    return;
+  }
+  const uint64_t r6 = ctx.r6.u64;
+  ctx.r6.u64 = 0;
+  ::native_x_renderer::detail::Enter(::native_x_renderer::Call::kResolve, ctx, base);
+  ctx.r6.u64 = r6;
+  __imp__sub_8253D9D0(ctx, base);
+  ::native_x_renderer::detail::Leave(::native_x_renderer::Call::kResolve, ctx, base);
+}
 
 namespace trapteamrecomp {
 
@@ -78,6 +94,15 @@ const native_x_renderer::Profile& NativeXRendererProfile() {
     static const uint64_t kSceneComposite[] = {0x4A971064F39B585Cull};
     p.scene_composite_pixel_shaders = kSceneComposite;
     p.scene_composite_pixel_shader_count = uint32_t(std::size(kSceneComposite));
+    // DLSS / FSR 3.1 (NXR D171): the main 3D view is the 1040x620 scene (deferred: G-buffer, lights, then the
+    // transparent objects). Its passes all run through the same render graph functions, so the upscale point is the
+    // first copy of the view's size after the lighting's first pass (PS E32928C0), the lit scene's copy before the
+    // post effects. With another scene_size there is no upscale point (no DLSS or FSR, SMAA as before).
+    static const uint64_t kLighting[] = {0xE32928C0165B24E3ull};
+    p.view_width = 1040;
+    p.view_height = 620;
+    p.upscale_after_pixel_shaders = kLighting;
+    p.upscale_after_pixel_shader_count = uint32_t(std::size(kLighting));
     native_x_renderer::DeviceLayout& d = p.device;
     // The draw's flush (DrawIndexedVertices 0x823E07F8, SSA 0x8229B170: 95 %) writes the same dirty words.
     d.vs_constants_dirty = 0;
