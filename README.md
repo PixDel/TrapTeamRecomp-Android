@@ -43,9 +43,33 @@ Removing the game later (its settings, last row) keeps your Skylanders, and its 
 
 ## Which disc
 
-The European Xbox 360 disc (PAL, title `41560911`). Its SHA-256 is in
+| Disc | Languages | |
+|---|---|---|
+| Skylanders - Trap Team (Europe) (En,De) | English, German | the disc this port is made for |
+| Skylanders - Trap Team (Europe) (Es,It) | Spanish, Italian | same code: works |
+| Skylanders - Trap Team (Europe) (Fr,Nl) | French, Dutch | same code: works |
+| Skylanders - Trap Team (USA) (En,Fr) | English, French | same code: works |
+| Skylanders - Trap Team (Latin America) (En,Es,Pt) | English, Spanish, Portuguese | same code: works |
+
+The port is made for the European English / German disc (PAL, title `41560911`). Its SHA-256 is in
 [docs/game/default.xex.sha256](docs/game/default.xex.sha256); the setup, the game and the launcher
-check it. Another pressing with the same code (another language set, for example) works as well: they also compare the code part of the file ([docs/game/default.xex.code](docs/game/default.xex.code)). Other regions usually have other code and don't work yet.
+check it. Another pressing with the same code works as well: they also compare the code part of the file ([docs/game/default.xex.code](docs/game/default.xex.code)). The discs marked "same code" above were checked that way (their `default.xex`); a disc that isn't in the table and is refused is worth an issue.
+
+### The title update
+
+The Xbox 360 title update changes the game's code and some of its data, so it comes with its own exe,
+`trapteamrecompiled_update`, next to the normal one. It works with the USA disc only: that is the
+update the port is made for.
+
+1. Get the update's files from your own console (the title update package for the USA disc).
+2. Put them, extracted, into a folder `update` next to `rom`: `update\default.xexp` and
+   `update\patch.iga`. Not into `rom`.
+3. Start the game as always. It sees the update and starts the update's exe by itself.
+
+With the update the game keeps its saves in its own folder, `Trap Team Update` next to `Trap Team`
+(with a data folder of your own, such as a Core of Light profile, the same name plus ` Update` next to
+it). The first start copies your saves over once, so your saves without the update stay as they are.
+Take the `update` folder away to play without the update again.
 
 ## On Android
 
@@ -98,10 +122,14 @@ From tsapZ's project:
 - **[skylanders-portal](https://github.com/TheBiemGamer/skylanders-portal)** by TheBiemGamer:
   the portal (software and USB), its overlay and the figure catalog, here in a fork with the
   shared portal and settings menus on top.
+- **[mitch030504](https://github.com/mitch030504)**: the native Vulkan renderer (*New Vulkan* in the settings),
+  added to the SDK in [this pull request](https://github.com/tsapZ/rexglue-sdk/pull/4), with our later changes on
+  top; also the Linux port.
 - **[morpheus284](https://github.com/morpheus284)**: the stone frame around the menus, cut from his Core of
   Light artwork, and the banner at the top, made from it (CC BY 4.0).
 - **[Laytonator2](https://github.com/Laytonator2)**: the PlayStation button prompts, drawn in the PS3's
   style (CC BY 4.0).
+- **[CassetteMan897](https://github.com/CassetteMan897)**: help with the title updates.
 - Figure save-data decoding builds on public reverse-engineering of the Skylanders NFC format,
   among others **[SkyReader](https://github.com/reedstrm/SkyReader)**.
 - **[extract-xiso](https://github.com/XboxDev/extract-xiso)** is included (prebuilt, unmodified)

@@ -9,11 +9,13 @@ and hide all input from the game while they are open. They speak the language th
 |---|---|---|---|
 | Portal menu: put Skylanders, traps and items on the portal | Guide (Xbox), Back + Start, hold Back | F6 | `portal_menu_open_buttons`, `bind_portal_menu` |
 | Portal overview: what is on the portal, taken off one by one (the item too) without lifting the Skylander | Back + Y | F5 | `portal_item_off_buttons`, `bind_portal_item_off` |
+| Quick swap: the Skylander played before goes back on the portal | Back + X | F2 | `portal_quick_swap_buttons` |
+| Swap wheel: hold the button, point at one of the last or pinned Skylanders with the right stick, let go | none set, F4 > Controls | | `portal_swap_wheel_buttons`, `portal_swap_wheel_place` |
 | Player menu: which controller is which player | L3 + R3, or F4 > Portal > "Open the player menu" | F9 | `player_menu_buttons`, `bind_player_menu` |
 | Settings menu (also over the portal or player menu, which then closes as with B) | Back + RB | F4 | `settings_menu_buttons`, `bind_settings_menu` |
 | Achievements | F4 > Game > Achievements | F7 | `bind_achievements` |
 | Quit or restart the game (both ask first, "No" chosen) | F4 > Game > "Quit the game" / "Restart the game" | Alt+F4 | |
-| All settings (developer list of the SDK) | from the settings menu, last page | F10 | `bind_settings` |
+| All settings (developer list of the SDK) | from the settings menu, last page | F11 | `bind_settings` |
 | Portal developer tools (put any figure on, a trap with a villain inside) | | F8 | `bind_portal_overlay` |
 | Debug overlay (FPS) | | F3 | `bind_debug_overlay` |
 
@@ -24,6 +26,13 @@ for a moment, so Back doesn't also open the game's own menu; gameplay buttons ne
 settings menu's own buttons have no "off" choice, so a controller can always get back to it.
 
 ## Portal menu
+
+The chosen Skylander stands in a stone portal, the others in a column per element. LT/RT picks the game, LB/RB what
+of it: Skylanders, magic items, crystals, vehicles, traps (what the game has). X shows the details. "Classic menus" on F4 > Portal
+(`portal_menu_classic`) keeps the earlier look with framed cards, for the F4 menus too. *Menu animations*
+(`portal_menu_animations`) off keeps the portal's light still. R3 pins a Skylander under
+Recent; the pinned ones keep their place on the swap wheel. `portal_swap_row` can also show three of them small above the
+health bar (`swap`: a few seconds after a swap, `always`); it is off and has no entry on F4.
 
 A trap goes on next to the player's Skylander and doesn't lift it (one trap at a time, a new
 one replaces the old one). The old sidekicks are Minis here and go on as a player's Skylander
@@ -60,22 +69,16 @@ one to take off, Continue takes them off. See [portal.md](portal.md#portal-check
 
 `portal_rex/settings_menu.cpp` draws the menu; `src/settings_pages.cpp` describes its pages:
 
-- **Graphics:** preset (As on the console: 1x without sharpening, 30 FPS, #72; Performance: scale 1 + FSR, no native 3D picture; Quality: scale 2 + Automatic sharpening + native
-  3D picture; Best: scale 3, the same),
-  internal resolution (`resolution_scale`), the native 3D picture (`scene_size`, on),
-  sharpening (`present_effect`, Automatic: CAS, FSR 1 when enlarging) and its strength (`present_cas_additional_sharpness`), smooth
-  gradients (`present_dither`, on), texture filtering (`anisotropic_override`), HD textures on or off (`hd_textures`, with a pack installed), the game's own
-  edge smoothing kept sharp (`fxaa_follow_resolution_scale`), extra edge smoothing
-  (`swap_post_effect`), glow (`bloom_strength`), motion blur (`motion_blur_strength`),
+- **Graphics:** preset (As on the console: 1x without sharpening, 30 FPS, #72; Performance: scale 1 + FSR, base resolution Original; Quality: scale 2 + Automatic sharpening + base resolution Full; Best: scale 3, the same),
+  resolution (`resolution_scale`), the base resolution (`scene_size`, Full),
+  sharpening (`present_effect`, Automatic: CAS, FSR 1 when enlarging) and its strength (`present_cas_additional_sharpness`), smooth sky and fog (`present_dither`, on), distance sharpness (`anisotropic_override`), crisp edges (`fxaa_follow_resolution_scale`), extra smooth edges (`swap_post_effect`), glow (`bloom_strength`), motion blur (`motion_blur_strength`),
   fullscreen, the screen it opens on (`monitor`), window size.
 - **Frame rate:** the frame rate (`frame_rate_limit`: 30 as on the console, 60 by default, more;
-  this game already presents every frame, so the limit alone sets it), VSync, render path,
-  graphics card, graphics interface (D3D12 or Vulkan).
-- **Game:** language (automatic, English, German, French, Spanish, Italian), skip the logo
-  movies, skip the opening movie, the figure intro ("Short": `figure_intro_seconds`),
+  this game already presents every frame, so the limit alone sets it), VSync, graphics accuracy,
+  graphics card, DirectX or Vulkan (`gpu_backend`).
+- **Game:** language (automatic, English, German, French, Spanish, Italian), skip logos, skip intro movie, the figure intro ("Short": `figure_intro_seconds`),
   achievements, quit and restart the game.
-- **Portal:** virtual / both / USB / none (`portal_mode`), the portal menu opening by itself, only my
-  figures, later games' figures, the player menu, the portal speaker (`portal_audio`) and its
+- **Portal:** virtual / both / USB / none (`portal_mode`), open menu automatically, show only my figures, *Shared progress* (`portal_shared_progress`, off: all versions of a Skylander have the same level, gold and upgrades; while it is on, don't swap or sync the figure files by hand, restoring a backup in the menu or in Core of Light is safe), figures from later games, the player menu, the portal speaker (`portal_audio`) and its
   volume (`portal_speaker_volume`), showing who talks from a trap (`portal_speaker_overlay`).
 - **Controls:** the menu buttons, each with a few choices that don't clash, keyboard and mouse,
   which player the keyboard is; the info panel shows the buttons on the game's own controller
@@ -84,10 +87,10 @@ one to take off, Continue takes them off. See [portal.md](portal.md#portal-check
   button does in the game (`pad_map_a` ... `pad_map_rs`, e.g. a shoulder button doing B's job) and
   how strongly each player's controller vibrates (`pad_rumble_p1` / `_p2`, 10 % steps, the
   controller buzzes at each change; SwapForceRecomp #71, #73).
-- **Extras:** Nightmare from the start (`nightmare_from_start`, off); the cheats (achievements don't
-  unlock while one is on): no health loss (`cheat_no_health_loss`, off), villain time only drops on
+- **Extras:** unlock Nightmare mode (`nightmare_from_start`, off); the cheats (achievements don't
+  unlock while one is on): invincible (`cheat_no_health_loss`, off), villain time only drops on
   hits (`cheat_villain_time_hits_only`, off, #18).
-- **Advanced:** opens the SDK's list of every setting (F10, keyboard and mouse).
+- **Advanced:** opens the SDK's list of every setting (F11, keyboard and mouse).
 
 LB / RB or LT / RT switch the page, up / down pick a setting, left / right (or A) change it, B or
 Start close. **Y saves** into `trapteamrecomp.toml` (only the changed lines). Settings that only apply at

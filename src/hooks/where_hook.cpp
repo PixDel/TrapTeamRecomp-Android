@@ -21,6 +21,8 @@
 
 #include "hooks/where_hook.h"
 
+#include "game/level_frame_cap.h"
+
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -28,10 +30,13 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <regex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 #include <rex/hook.h>
 #include <rex/memory/utils.h>
@@ -40,6 +45,8 @@
 #include <rex/system/xmemory.h>
 
 #include "dev/where.h"
+#include "hooks/save_now_hook.h"
+#include "hooks/seller_hook.h"
 #include "portal_rex/soul_gems.h"
 
 namespace {
@@ -98,11 +105,92 @@ std::string SoulGemOf(std::string_view path) {
   return name.empty() ? "toy " + std::string(id) : name;
 }
 
+// The Soul Gems in the slot saves (skylanders-portal soul_gems.h WatchSoulGemSaves): the movie above opens only when
+// the player watches the preview, the save always gets the gem. Save_Slot_N.xsg (1004 bytes) is an array of big-endian
+// 32-bit words of bits; the game's 'console save params.collection - upgrade tokens' (the Soul Gems) is {36 fields,
+// 1 bit each, bit index 122}, and 'System - Save - Collection Get/Set - Champion Token' takes a Skylander's place in
+// 'toy data.sky4 character loads' as its field, a list in toy id order 450..485. So the gem of toy t is bit
+// 122 + (t - 450): word bit >> 5, mask 1 << (bit & 31). Found 2026-11-29 in a Soda Springs heap snapshot (the dev
+// kit's tools) and checked against the owner's pickup of Blades' gem (453: byte 0x0C, 0x20; a story scroll he took
+// just before is bit 100, the first of the next collection down).
+std::filesystem::path g_user_data;  // set before the game runs
+
+// The profiles' slot files. Runs on the lib's watcher thread: nothing here may throw (a range-for's ++ on a
+// directory_iterator does when an entry goes away during the walk, the save backups come and go).
+std::vector<std::filesystem::path> SlotFiles() {
+  std::vector<std::filesystem::path> out;
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(g_user_data, ec), end; !ec && it != end; it.increment(ec)) {
+    const auto slots = it->path() / "41560911" / "00000001";
+    std::error_code ec2;
+    for (int n = 1; n <= 4; ++n) {
+      const std::string name = "Save_Slot_" + std::to_string(n);
+      const auto file = slots / name / (name + ".xsg");
+      if (std::filesystem::is_regular_file(file, ec2)) out.push_back(file);
+    }
+  }
+  return out;
+}
+
+constexpr uint32_t kFirstGemToy = 450, kGemCount = 36, kFirstGemBit = 122;
+constexpr size_t kSlotSize = 1004;  // every Trap Team slot file (the four on the owner's disc's saves)
+
+// A whole slot (the lib reads again what isn't: a file the game is still writing, or cut off).
+bool WholeSlot(std::span<const uint8_t> slot) { return slot.size() == kSlotSize; }
+
+bool GemBit(std::span<const uint8_t> slot, uint32_t toy) {
+  const uint32_t bit = kFirstGemBit + (toy - kFirstGemToy);
+  const size_t byte = 4 * (bit >> 5) + (3 - ((bit & 31) >> 3));  // big-endian word: its low byte last
+  return byte < slot.size() && (slot[byte] >> (bit & 7) & 1) != 0;
+}
+
+std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<const uint8_t> after) {
+  std::vector<std::string> finds;
+  // Whole slots only; `before` is empty for a slot that came later (a new game: compared with nothing).
+  if (!WholeSlot(after) || (!before.empty() && !WholeSlot(before))) return finds;
+  for (uint32_t toy = kFirstGemToy; toy < kFirstGemToy + kGemCount; ++toy) {
+    if (GemBit(after, toy) && !GemBit(before, toy)) {
+      const std::string name = skylanders::SkylanderWithId(uint16_t(toy));
+      finds.push_back(name.empty() ? "toy " + std::to_string(toy) : name);
+    }
+  }
+  return finds;
+}
+
+// The game's Soul Gem Skylanders and the ones a slot holds, with no side effects, for Core of Light's overview
+// (skylanders-portal CacheSoulGems, CoL #214): the same bits as GemFinds.
+std::string GemName(uint32_t toy) {
+  const std::string name = skylanders::SkylanderWithId(uint16_t(toy));
+  return name.empty() ? "toy " + std::to_string(toy) : name;
+}
+std::vector<std::string> AllGems() {
+  std::vector<std::string> out;
+  for (uint32_t toy = kFirstGemToy; toy < kFirstGemToy + kGemCount; ++toy) out.push_back(GemName(toy));
+  return out;
+}
+std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&, std::span<const uint8_t> slot) {
+  if (!WholeSlot(slot)) return std::nullopt;
+  std::vector<std::string> out;
+  for (uint32_t toy = kFirstGemToy; toy < kFirstGemToy + kGemCount; ++toy) {
+    if (GemBit(slot, toy)) out.push_back(GemName(toy));
+  }
+  return out;
+}
+
+// The last adventure level seen (LastAdventureLevel), written by the frame hook on a level change.
+std::mutex g_adventure_mutex;
+std::string g_adventure_level;
+
 }  // namespace
 
 namespace trapteamrecomp {
 
-void InstallWhere(const std::filesystem::path& game_data_root) {
+std::string LastAdventureLevel() {
+  std::lock_guard lock(g_adventure_mutex);
+  return g_adventure_level;
+}
+
+void InstallWhere(const std::filesystem::path& game_data_root, const std::filesystem::path& user_data_root) {
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(game_data_root / "level", ec)) {
     if (e.path().extension() == ".bld") {
@@ -112,6 +200,10 @@ void InstallWhere(const std::filesystem::path& game_data_root) {
   }
   skylanders::dev::WatchLevelArchives(&LevelOfArchive);
   skylanders::WatchSoulGems(&SoulGemOf);
+  g_user_data = user_data_root;
+  // Core of Light's Soul Gem overview reads this file beside the SDK's achievements\ (CoL #214).
+  skylanders::CacheSoulGems(user_data_root / "soul_gems" / "41560911.txt", AllGems(), &GemsInSave);
+  skylanders::WatchSoulGemSaves(&SlotFiles, &GemFinds, &WholeSlot);
 }
 
 }  // namespace trapteamrecomp
@@ -135,6 +227,11 @@ REX_HOOK_RAW(sub_821D3110) {
   if (!level.empty()) {
     if (level != seen_level) {
       seen_level = level;
+      trapteamrecomp::CapFrameRateForLevel(level);
+      if (level.rfind("Level_3", 0) == 0) {
+        std::lock_guard lock(g_adventure_mutex);
+        g_adventure_level = level;
+      }
       level_since = now;
       jumped = false;
       reported = false;
@@ -174,5 +271,10 @@ REX_HOOK_RAW(sub_821D3110) {
       std::memcpy(told, place, sizeof(told));
     }
   }
+  // The shop character in the hub (seller_hook.cpp); returns at once without a run that has him.
+  trapteamrecomp::SellerFrame(ctx, base, level, idle);
+  // What the figures still have to save (save_now_hook.cpp).
+  trapteamrecomp::SaveNowFrame(base, idle);
+  trapteamrecomp::PaceCappedLevel();
   __imp__sub_821D3110(ctx, base);
 }

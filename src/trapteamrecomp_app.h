@@ -29,6 +29,7 @@
 #include "dev/input_script.h"
 #include "dev/write_watch.h"
 #include "hooks/ultrawide_hook.h"
+#include "hooks/level_finish_hook.h"
 #include "hooks/where_hook.h"
 #include "game/controller_picture.h"
 #include "game/game_fonts.h"
@@ -43,8 +44,10 @@
 #include "native_x_renderer_trapteam.h"
 #endif
 #include "portal_rex/achievements_ui.h"
+#include "portal_rex/closing.h"
 #include "portal_rex/discord_presence.h"
 #include "portal_rex/speaker_overlay.h"
+#include "portal_rex/player_places.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
 #include "portal_rex/player_menu.h"
@@ -54,7 +57,10 @@
 #include "portal_rex/menu_draw.h"
 #include "portal_rex/title_music.h"
 #include "settings_pages.h"
+#include "portal/one_copy.h"
 #include "portal_rex/portal_rex.h"
+#include "xex/sibling_build.h"
+#include "xex/title_update.h"
 #include "xex/xex_verify.h"
 
 // Manual override for the ImGui overlay's size, since there's no reliable way to auto-detect "the
@@ -63,9 +69,9 @@
 // this is on top of that -- for e.g. a large 4K monitor running at 100% OS scaling, which the SDK
 // can't distinguish from a small one (both report the same "DPI").
 REXCVAR_DEFINE_STRING(gpu_backend, "any", "GPU",
-                      "Graphics backend: any (D3D12 where available), d3d12 or vulkan (only in "
-                      "builds with Vulkan compiled in)")
-    .allowed({"any", "d3d12", "vulkan"})
+                      "Graphics backend: any (D3D12 where available), d3d12, vulkan (only in "
+                      "builds with Vulkan compiled in) or native (the native Vulkan renderer, experimental)")
+    .allowed({"any", "d3d12", "vulkan", "native"})
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_STRING(config_file, "", "Paths",
                       "Developer option: read and write this settings file instead of "
@@ -105,6 +111,13 @@ class TrapteamrecompApp : public rex::ReXApp {
     return skylanders::CreateAchievementToast(imgui_drawer(), immediate_drawer(), runtime());
   }
 
+  // The window's X, Alt+F4 and every other close of it: the SDK ends the program right after this, without OnShutdown.
+  bool OnWindowCloseRequested() override {
+    skylanders::FinishBeforeClosing("the window was closed");
+    return true;
+  }
+
+  // Only when the game ends by itself.
   void OnShutdown() override {
     trapteamrecomp::StopPortalPromptWatch();
     // The menu's textures belong to the immediate drawer, which goes away right after this.
@@ -176,17 +189,19 @@ class TrapteamrecompApp : public rex::ReXApp {
     if (!REXCVAR_GET(scene_size).empty() && !rex::cvar::HasNonDefaultValue("edram_tile_count")) {
       rex::cvar::SetFlagAsProgramDefault("edram_tile_count", "4096");
     }
-    // The Xenos GPU plugin renders the Xbox 360 command stream; without it nothing is drawn.
-    if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
+    // The Xenos GPU plugin renders the Xbox 360 command stream; without it nothing is drawn. With
+    // gpu_backend = "native" the SDK's native Vulkan renderer instead (skylanders-portal
+    // settings_schema.h: LoadChosenGpuPlugin).
     // Loaded here with the backend gpu_backend names ("any": D3D12 when the plugin has it; Vulkan
     // only exists in builds configured with REXGLUE_USE_VULKAN=ON), not by the SDK right after this
     // function: the plugin's own settings (draw_resolution_scale_threshold, gpu_native_surfaces,
     // gpu_native_resolves_unscaled) only exist once it is loaded, and the defaults below set them.
     // Before that SetFlagByName fails ("Could not set ..." in the log, 2026-11-11); the settings file
     // and the command line are applied when a setting registers, defaults set in code are not.
-    if (!config.graphics) {
-      config.graphics = rex::system::LoadGpuPlugin(config.gpu_plugin, REXCVAR_GET(gpu_backend));
-    }
+    skylanders::LoadChosenGpuPlugin(config);
+    // Settings files from older setups said render path Fast, which draws wrong textures on Intel graphics older
+    // than Arc: once "auto" instead (settings_schema.h, Core of Light #240). After the plugin: its setting.
+    skylanders::UpdateOldSettings(settings_path_);
     // Some of the game's text (e.g. the autosave warning dialog) is already resolved by the time
     // OnPostSetup runs -- apply this as early as possible, before the XEX even loads.
     trapteamrecomp::SetDiscRoot(game_data_root());
@@ -197,12 +212,21 @@ class TrapteamrecompApp : public rex::ReXApp {
     // The Guide button opens the portal menu (the menu hides it from the game). SDL drops Guide
     // presses unless this is on.
     SetDefault("guide_button", "true");
+    // Texture and vertex fetch constants the GPU emulation calls "invalid" are used anyway (the SDK's
+    // default is off: such a texture is left out, such a draw dropped). The installer's settings file
+    // has had it on from the start, so every Windows install and every test run (D3D12 and Vulkan)
+    // already draws this way. A settings file without the line (the Linux download, one the game
+    // wrote itself) ran with it off and logged tens of thousands of warnings in play (Giants' hub:
+    // 43000 in 2.5 min, 2026-12-11). A value in the settings file still wins.
+    SetDefault("gpu_allow_invalid_fetch_constants", "true");
     // 60 FPS unless the settings file says otherwise (the owner's wish, 2026-10-21): the game's rate
     // follows frame_rate_limit, and it keeps its speed at more frames (measured, docs/STATUS.md;
     // above 120 FPS through src/hooks/frame_time_hook.cpp, TrapTeamRecomp #25).
     // "30 as on the console" in the menu is the limit 30, so it stays when chosen.
     SetDefault("frame_rate_limit", "60");
 #ifdef TRAPTEAM_NATIVE_X_RENDERER
+    // Only one of the two can draw: with New Vulkan (gpu_backend = "native") NativeXRenderer stays out for this start.
+    if (skylanders::NativeRenderer()) rex::cvar::SetFlagFromCommandLine("native_x_renderer", "false");
     // NativeXRenderer draws the game from the command processor's registers (register mode): the
     // default whenever it is turned on.
     SetDefaultIfUnset("native_x_renderer_cp", "true");
@@ -227,7 +251,8 @@ class TrapteamrecompApp : public rex::ReXApp {
     // Uncapped, off -> on at 2x 153.8 -> 155.2 FPS (+0.9 %, medians +1.0 %) (2026-11-11, three rounds each); story
     // sweeps of every level with it gave alike pictures. The SDK's switch (D3D12 only); only
     // when nothing set it.
-    SetDefaultIfUnset("gpu_native_resolves_unscaled", "true");
+    // Xenos only, like the native surface defaults below.
+    if (!skylanders::NativeRenderer()) SetDefaultIfUnset("gpu_native_resolves_unscaled", "true");
     // Render targets up to 640 pixels wide (the console's half and quarter size bloom, blur and
     // depth of field passes) stay at the console's size while the rest is scaled up: they are
     // blurred by design, so the picture looks the same, and they cost a quarter at 2x. In the hub
@@ -242,8 +267,11 @@ class TrapteamrecompApp : public rex::ReXApp {
     // the depth -> colour kinds stay; the colour -> depth and colour -> colour ones go. In the hub at
     // 2x, uncapped: 146.0 -> 157.2 FPS (+7.7 %); a story sweep of every level and pictures at a fixed
     // spot looked the same as without (2026-11-10). Both only when nothing set them.
-    SetDefaultIfUnset("gpu_native_surfaces", "true");
-    SetDefaultIfUnset("gpu_native_surfaces_keep", "D0x1->C0x1,D1x1->C14x1,D0x1->C14x1,D1x1->C0x1");
+    // The native Vulkan renderer has neither setting ("Could not set ..." in its log).
+    if (!skylanders::NativeRenderer()) {
+      SetDefaultIfUnset("gpu_native_surfaces", "true");
+      SetDefaultIfUnset("gpu_native_surfaces_keep", "D0x1->C0x1,D1x1->C14x1,D0x1->C14x1,D1x1->C0x1");
+    }
     // The games whose figures this one reads (later games' figures it doesn't know).
     SetDefault("portal_menu_games", "Spyro's Adventure;Giants;Swap Force;Trap Team");
     // For the launcher (Core of Light): the settings menu's pages with their values as a file,
@@ -276,7 +304,9 @@ class TrapteamrecompApp : public rex::ReXApp {
     // A real crash logs where in the game it happened (guest call chain and registers).
     skylanders::dev::InstallCrashReport(runtime()->memory());
     // And where the player was (the level and position), in the log and with a problem note.
-    trapteamrecomp::InstallWhere(game_data_root_);
+    trapteamrecomp::InstallWhere(game_data_root_, user_data_root());
+    // The Soul Gem run's story levels (level_finish_hook.cpp tells it when one is finished).
+    trapteamrecomp::InstallLevelFinish();
     // Pictures for the portal menu from the game's own files: the cards of its collection
     // screens (the HUD portraits where there is none), each figure's own variant.
     trapteamrecomp::InstallToyPortraits(game_data_root_);
@@ -366,14 +396,25 @@ class TrapteamrecompApp : public rex::ReXApp {
   }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
+    // The game's name in the title bar, the taskbar and Alt+Tab, not the program's and the SDK's version.
+    if (window()) window()->SetTitle(SKYLANDERS_GAME_TITLE);
     skylanders::RegisterPortalMenu(drawer, &app_context(), immediate_drawer());
+    // The swap wheel over the Skylander: src/hooks/player_place_hook.cpp tells where it is (Core of Light #280).
+    skylanders::UsePlayerPlaces();
+    // The Skylander stays on while the portal menu is open and comes off only when another Skylander is picked: lifted
+    // at the menu's start, a trap or magic item swap put it back on and the game played its arrival again (Core of
+    // Light #248, #249). The game pauses behind the menu instead (its own pause menu, Start; B before a swap), as in
+    // Giants.
+    skylanders::KeepSkylanderOnWhileMenuOpen(true);
+    skylanders::PauseGameWhileMenuOpen(true);
     // The portal menu's options (shown games, only my figures) go into the settings file.
     skylanders::SetPortalMenuConfigPath(settings_path_);
     // L3 + R3 or F9: which controller plays as which player.
     skylanders::RegisterPlayerMenu(drawer, &app_context());
     // The settings menu takes F4 (and Back + RB); the SDK's full list of every setting moves to
-    // F10 and stays reachable from the menu's last page.
-    SetDefault("bind_settings", "F10");
+    // F11 and stays reachable from the menu's last page (F10 until 2026-12-21, but that is Play
+    // together's lobby key while a co-op game is hosted).
+    SetDefault("bind_settings", "F11");
     skylanders::RegisterSettingsMenu(
         drawer, &app_context(), trapteamrecomp::BuildSettingsPages([] {
           // Through the SDK overlay's own key bind.
@@ -388,10 +429,6 @@ class TrapteamrecompApp : public rex::ReXApp {
   }
 
   void OnConfigurePaths(rex::PathConfig& paths) override {
-    // One data folder for every game (the owner's call, 2026-10-24): "Trap Team" in
-    // Documents\Skylanders or in the folder picked in Core of Light. The game's old folder
-    // (Documents\trapteamrecomp) is copied there once.
-    skylanders::UseSharedDataFolder(paths.user_data_root, paths.cache_root, "Trap Team");
     // game_data_root is read from the cvar registry before the config file loads (see
     // ReXApp::SetupEnvironment), so --game_data_root can't be set via trapteamrecomp.toml the way
     // portal_mode etc. can. Defaulting to "rom" (relative to the working directory, matching every
@@ -399,6 +436,33 @@ class TrapteamrecompApp : public rex::ReXApp {
     // entry for it.
     if (paths.game_data_root.empty()) paths.game_data_root = "rom";
     game_data_root_ = paths.game_data_root;
+    // The title update (xex/title_update.h): its folder is --update_data_root, else update\ beside rom\. Only the
+    // update's own exe mounts it by default (update:, where the SDK finds its default.xexp and the game its
+    // patch.iga); --update_data_root mounts it for any exe, which the start check then looks at.
+    update_mounted_ = !paths.update_data_root.empty();
+    update_folder_ = update_mounted_ ? paths.update_data_root
+                                     : skylanders::xex::TitleUpdateFolder(paths.game_data_root);
+    const bool update_exe = !skylanders::xex::OwnTitleUpdate(SKYLANDERS_XEX_SHA256).empty();
+    if (update_exe) {
+      paths.update_data_root = update_folder_;
+      update_mounted_ = true;
+      // Its checks before its data folder (as Imaginators', code review 2026-12-15): a start that stops makes no
+      // "Trap Team Update", which the first real start would then find and not fill. (The disc check runs again
+      // after the log is up, OnPostInitLogging, and says what is wrong with a disc first.)
+      const auto disc = skylanders::xex::VerifyXex(game_data_root_ / "default.xex", SKYLANDERS_XEX_SHA256);
+      update_problem_ = skylanders::xex::OwnTitleUpdateProblem(update_folder_, disc.actual_sha256,
+                                                               SKYLANDERS_XEX_SHA256, SKYLANDERS_GAME_TITLE);
+    }
+    // One data folder for every game (the owner's call, 2026-10-24): "Trap Team" in
+    // Documents\Skylanders or in the folder picked in Core of Light. The game's old folder
+    // (Documents\trapteamrecomp) is copied there once.
+    // The title update's own exe (as Imaginators', the owner's call 2026-12-14): its own folder, "Trap Team
+    // Update", the game's copied in once: a save the update changed may not load without it.
+    if (update_exe && update_problem_.empty()) {
+      skylanders::UseSharedDataFolder(paths.user_data_root, paths.cache_root, "Trap Team Update", "Trap Team");
+    } else {
+      skylanders::UseSharedDataFolder(paths.user_data_root, paths.cache_root, "Trap Team");
+    }
     if (!REXCVAR_GET(config_file).empty()) {
       paths.config_path = std::filesystem::u8path(REXCVAR_GET(config_file));
     }
@@ -415,15 +479,46 @@ class TrapteamrecompApp : public rex::ReXApp {
     // code page, and this runs on every startup.
     // The build and the machine first: which version a report comes from (no names, no paths).
     REXLOG_INFO("{}", skylanders::xex::BuildAndSystemLine(SKYLANDERS_GAME_TITLE));
+    REXLOG_INFO("{}", skylanders::xex::OriginLine());
     REXLOG_INFO("Checking {} against the pinned SHA-256", skylanders::xex::Utf8(xex));
     const auto result = skylanders::xex::VerifyXex(xex, SKYLANDERS_XEX_SHA256);
     const auto problem = skylanders::xex::DescribeXexProblem(
-        xex, result, SKYLANDERS_XEX_SHA256, SKYLANDERS_GAME_TITLE);
-    if (problem.empty()) {
-      REXLOG_INFO("default.xex verified");
+        xex, result, SKYLANDERS_XEX_SHA256, SKYLANDERS_GAME_TITLE, skylanders::menu_draw::GermanText());
+    if (!problem.empty()) Fatal(problem);
+    // (A title update's default.xexp next to the disc is a problem too: DescribeXexProblem names it.)
+    REXLOG_INFO("default.xex verified");
+    // The data folder (a title update's own folder whose first copy failed).
+    if (!skylanders::DataFolderProblem().empty()) Fatal(skylanders::DataFolderProblem());
+    // The title update (xex/title_update.h): its own exe needs its files in the update folder and its disc
+    // (checked in OnConfigurePaths); the exe made from the disc alone hands over to it when the folder holds it.
+    // Any other update there is named and left alone, unless the folder is mounted (--update_data_root).
+    if (!skylanders::xex::OwnTitleUpdate(SKYLANDERS_XEX_SHA256).empty()) {
+      if (!update_problem_.empty()) Fatal(update_problem_);
+      REXLOG_INFO("Title update from {}", skylanders::xex::Utf8(update_folder_));
       return;
     }
-    Fatal(problem);
+    const auto choice = skylanders::xex::ChooseTitleUpdate(update_folder_, result.actual_sha256,
+                                                           SKYLANDERS_XEX_SHA256, OwnExeName(), update_mounted_);
+    if (!choice.note.empty()) REXLOG_INFO("{}", choice.note);
+    if (!choice.problem.empty()) Fatal(choice.problem);
+    if (choice.exe.empty()) return;
+    // Its exe beside this one first: without it the game plays on without the update and keeps its data folder.
+    if (!skylanders::xex::SiblingBuildPresent(choice.exe)) {
+      // Mounted, the SDK would apply the update to this exe: it can't play on.
+      if (update_mounted_) {
+        Fatal("The title update needs " + choice.exe + " beside this exe, and it isn't there.\nInstall the game "
+              "again, or take --update_data_root away to play without the update.");
+      }
+      REXLOG_WARN("{} isn't beside this exe; playing without the title update", choice.exe);
+      return;
+    }
+    rex::FlushLogging();
+    // That exe claims its own data folder; this one lets go of the game's first, as Imaginators' does.
+    skylanders::ReleaseDataFolders();
+    if (const auto code = skylanders::xex::RunSiblingBuild(choice.exe)) std::_Exit(*code);
+    // There but not started: this run no longer claims its data folder, so it doesn't play on.
+    Fatal("Could not start " + choice.exe + ", the game with its title update.\nInstall the game again, or take "
+          "the update folder (" + skylanders::xex::Utf8(update_folder_) + ") away to play without the update.");
   }
 
  private:
@@ -443,6 +538,19 @@ class TrapteamrecompApp : public rex::ReXApp {
         !rex::cvar::SetFlagAsProgramDefault(name, value)) {
       REXLOG_WARN("Could not set {} to {}", name, value);
     }
+  }
+
+  // This exe's file name, for the update check (an exe never hands over to itself).
+  static std::string OwnExeName() {
+#ifdef _WIN32
+    wchar_t own[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, own, 32768);
+    if (n == 0 || n >= 32768) return {};
+    return skylanders::xex::Utf8(std::filesystem::path(std::wstring(own, n)).filename());
+#else
+    std::error_code ec;
+    return skylanders::xex::Utf8(std::filesystem::read_symlink("/proc/self/exe", ec).filename());
+#endif
   }
 
   [[noreturn]] static void Fatal(const std::string& message) {
@@ -500,6 +608,11 @@ class TrapteamrecompApp : public rex::ReXApp {
   }
 
   std::filesystem::path game_data_root_;
+  // The title update's folder (xex/title_update.h), whether this run mounts it as update:, and what keeps the
+  // update's own exe from running (found before the log is up, shown after).
+  std::filesystem::path update_folder_;
+  bool update_mounted_ = false;
+  std::string update_problem_;
   std::filesystem::path settings_path_;  // trapteamrecomp.toml
   std::optional<std::chrono::steady_clock::time_point> last_frame_stats_time_;
   uint64_t last_guest_frame_count_ = 0;

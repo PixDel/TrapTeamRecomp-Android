@@ -14,18 +14,23 @@
 
 #include <rex/memory.h>
 #include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
 
 namespace trapteamrecomp::script {
 
-// The guest bytes at `address`, or null when they aren't all readable.
+// The guest bytes at `address`, or null when they aren't all readable. Asked of the guest memory's own page table (its
+// heap's QueryProtect: a lock and a table lookup), as Giants does, not of Windows: the hooks ask on every expression a
+// level's scripts run for the first time, two calls per pointer they follow, and Windows counts through all the like pages
+// behind the address, 0.2 to 4 ms per question (measured 2026-12-25). The table is what the game's allocations and frees
+// change (the host pages follow it), so a page it calls readable is mapped.
 inline const uint8_t* Readable(uint8_t* base, uint32_t address, uint32_t size) {
   if (address < 0x10000 || address > 0xFFFFFFFFu - size) return nullptr;
+  rex::memory::Memory* memory = rex::system::kernel_memory();
   for (const uint32_t at : {address, address + size - 1}) {
-    size_t length = 1;
-    rex::memory::PageAccess access = rex::memory::PageAccess::kNoAccess;
-    if (!rex::memory::QueryProtect(base + at, length, access) || access == rex::memory::PageAccess::kNoAccess) {
-      return nullptr;
-    }
+    rex::memory::BaseHeap* heap = memory ? memory->LookupHeap(at) : nullptr;
+    uint32_t protect = 0;
+    if (!heap || !heap->QueryProtect(at, &protect) || !(protect & rex::memory::kMemoryProtectRead)) return nullptr;
   }
   return base + address;
 }
@@ -61,5 +66,51 @@ inline uint32_t StackItem(uint8_t* base, uint32_t stack_field, int index) {
 
 // The last item of the stack the pointer at `stack_field` points to: a path's variable.
 inline uint32_t LastItem(uint8_t* base, uint32_t stack_field) { return StackItem(base, stack_field, -1); }
+
+// A script object of the data that is loaded once at the start, by its class and name. Where it lies depends on the language: the
+// texts lie before it. (With German texts Trap Team's "Cutscene State" is at B7019628, with English ones at B7018DF8.)
+struct Named {
+  uint32_t vtable;
+  const char* name;
+  uint32_t at = 0;
+
+  bool Valid(uint8_t* base) const {
+    uint32_t word = 0;
+    return at && ReadU32(base, at, word) && word == vtable && NameIs(base, at + 8, name);
+  }
+};
+
+// Finds those that aren't known (any more) in the part of memory the game's heap is in. Takes some tens of milliseconds, so only
+// while a level begins. True when all are known.
+template <size_t N>
+bool FindNamed(uint8_t* base, Named (&what)[N]) {
+  size_t missing = 0;
+  for (Named& one : what) {
+    if (one.Valid(base)) continue;
+    one.at = 0;
+    ++missing;
+  }
+  rex::memory::Memory* memory = rex::system::kernel_memory();
+  for (uint64_t at = 0xB0000000; memory && missing && at < 0xC0000000;) {
+    rex::memory::BaseHeap* heap = memory->LookupHeap(uint32_t(at));
+    rex::memory::HeapAllocationInfo info{};
+    if (!heap || !heap->QueryRegionInfo(uint32_t(at), &info) || !info.region_size) {
+      at += 0x10000;
+      continue;
+    }
+    if ((info.state & rex::memory::kMemoryAllocationCommit) && (info.protect & rex::memory::kMemoryProtectRead)) {
+      for (uint64_t k = 0; missing && k + 0x24 <= info.region_size; k += 4) {
+        const uint32_t word = rex::memory::load_and_swap<uint32_t>(base + at + k);
+        for (Named& one : what) {
+          if (word != one.vtable || one.at || !NameIs(base, uint32_t(at + k) + 8, one.name)) continue;
+          one.at = uint32_t(at + k);
+          --missing;
+        }
+      }
+    }
+    at += info.region_size;
+  }
+  return missing == 0;
+}
 
 }  // namespace trapteamrecomp::script

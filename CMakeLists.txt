@@ -18,6 +18,10 @@ endif()
 # Vulkan next to D3D12 (the SDK leaves it off on Windows): gpu_backend = "vulkan" picks it; D3D12
 # stays the default (as in SwapForceRecomp, where both ran about equally fast).
 set(REXGLUE_USE_VULKAN ON CACHE BOOL "Enable Vulkan graphics backend")
+# The SDK's native Vulkan renderer (rexgpu-native.dll, by mitch030504, SDK PR #4) next to the Xenos one, picked with
+# gpu_backend = "native" (F4 > Frame rate > Graphics interface). A normal variable, not the cache: the SDK's
+# option() keeps it (CMP0077), so an older build folder's cached OFF doesn't win.
+set(REXGLUE_BUILD_NATIVE_GPU ON)
 
 # Builds keep no path of the machine they were made on: the source folder is mapped away in
 # __FILE__ (the logs' source locations) and the debug info, for every target here and in the SDK and
@@ -54,6 +58,7 @@ set(TRAPTEAMRECOMP_SOURCES
     src/main.cpp
     src/game/controller_picture.cpp
     src/game/kernel_stubs.cpp
+    src/game/level_frame_cap.cpp
     src/game/portal_prompt_watch.cpp
     src/game/game_fonts.cpp
     src/game/game_text.cpp
@@ -68,14 +73,19 @@ set(TRAPTEAMRECOMP_SOURCES
     src/hooks/gpu_wait_hook.cpp
     src/hooks/fxaa_scale_hook.cpp
     src/hooks/intro_skip_hook.cpp
+    src/hooks/level_finish_hook.cpp
     src/hooks/multiplier_cheats_hook.cpp
     src/hooks/nightmare_hook.cpp
+    src/hooks/physics_rest_hook.cpp
     src/hooks/post_effects_hook.cpp
+    src/hooks/save_now_hook.cpp
     src/hooks/scene_size_hook.cpp
+    src/hooks/seller_hook.cpp
     src/hooks/ultrawide_hook.cpp
     src/hooks/script_cheats_hook.cpp
     src/hooks/soul_gem_hook.cpp
     src/hooks/where_hook.cpp
+    src/hooks/player_place_hook.cpp
 )
 
 if(WIN32)
@@ -88,7 +98,7 @@ else()
     add_executable(trapteamrecompiled ${TRAPTEAMRECOMP_SOURCES})
 endif()
 
-rexglue_setup_target(trapteamrecompiled GPU_PLUGINS xenos)
+rexglue_setup_target(trapteamrecompiled GPU_PLUGINS xenos native)
 if(ANDROID AND TARGET trapteamrecompiled_recomp)
     # The NDK turns on -fstack-protector-strong and _FORTIFY_SOURCE for everything; in the
     # recompiled game code (huge functions with local buffers) the checks cost time on every call.
@@ -134,5 +144,10 @@ skylanders_game_icon(trapteamrecompiled "${CMAKE_CURRENT_SOURCE_DIR}/rom")
 # The disc check (skylanders-portal src/xex, cmake/game_xex.cmake): the supported discs' SHA-256
 # from docs/game/default.xex.sha256 in the game and in trapteamrecomp_xexcheck, the installer's check,
 # with their tests.
+# The title update has its own exe, trapteamrecompiled_update, built from the USA disc (the only one it patches; its
+# code is the PAL disc's) and the update's default.xexp (README, The title update). The game starts it when update\
+# beside rom\ holds that update and the disc is the USA one (skylanders-portal src/xex/title_update.h), as
+# Imaginators' 1.1.0 does.
 skylanders_game_xex(TARGET trapteamrecompiled PREFIX trapteamrecomp TITLE "Skylanders: Trap Team"
-                    HASH_FILE "${CMAKE_CURRENT_SOURCE_DIR}/docs/game/default.xex.sha256")
+                    HASH_FILE "${CMAKE_CURRENT_SOURCE_DIR}/docs/game/default.xex.sha256"
+                    UPDATES "trapteamrecompiled_update@53c1e991809b9fa1f803bc65f2c8c24580a04331c72738187ce529c29267888f@44cfea0b2c6f6a5039c66f13c125af01c248e1bed431efd6d79a94763980d04d")
