@@ -15,8 +15,8 @@
 > [!NOTE]
 > **Based on [TrapTeamRecomp](https://github.com/tsapZ/TrapTeamRecomp) by tsapZ**, the native recompilation of Skylanders: Trap Team
 > for **Windows and Linux**. Playing on a PC? Get it there, or all six games at once with his
-> [Skylanders: Core of Light](https://github.com/tsapZ/SkylandersCoreOfLight). This repository is an independent
-> Android port of it by PixDel; the recompilation, the portal and the menus are tsapZ's work and that of the
+> [Skylanders: Core of Light](https://github.com/tsapZ/SkylandersCoreOfLight). This repository is only its
+> Android version, by PixDel; the recompilation, the portal and the menus are tsapZ's work and that of the
 > projects it builds on ([Credits](#credits)). Problems of the Android version belong here, not in his repository.
 
 **Skylanders: Trap Team** (Xbox 360, 2014) on Android, natively: no emulator, the game's code recompiled for ARM64.
