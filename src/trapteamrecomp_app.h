@@ -219,6 +219,12 @@ class TrapteamrecompApp : public rex::ReXApp {
     // wrote itself) ran with it off and logged tens of thousands of warnings in play (Giants' hub:
     // 43000 in 2.5 min, 2026-12-11). A value in the settings file still wins.
     SetDefault("gpu_allow_invalid_fetch_constants", "true");
+#if REX_PLATFORM_ANDROID
+    // The Xbox's "0 times anything is 0" only in the multiplications where a factor may be infinite or NaN: the check
+    // is a large part of this game's vertex shaders. Ayn Thor, first level, 2026-12-27: NativeX 39.2 -> 41.2, New
+    // Vulkan 40.2 -> 42.2 FPS, the same picture. The other games gain nothing and keep the check everywhere.
+    SetDefaultIfUnset("spirv_zero_multiply", "3");
+#endif
     // 60 FPS unless the settings file says otherwise (the owner's wish, 2026-10-21): the game's rate
     // follows frame_rate_limit, and it keeps its speed at more frames (measured, docs/STATUS.md;
     // above 120 FPS through src/hooks/frame_time_hook.cpp, TrapTeamRecomp #25).
