@@ -21,7 +21,6 @@
 
 #include "hooks/where_hook.h"
 
-#include "game/level_frame_cap.h"
 
 #include <cctype>
 #include <charconv>
@@ -39,14 +38,18 @@
 #include <vector>
 
 #include <rex/hook.h>
+#include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
 #include "dev/where.h"
+#include "hooks/ball_pull_hook.h"
 #include "hooks/save_now_hook.h"
 #include "hooks/seller_hook.h"
+#include "hooks/gem_mark_hook.h"
+#include "portal/save_stars.h"
 #include "portal_rex/soul_gems.h"
 
 namespace {
@@ -66,8 +69,7 @@ bool GuestPointer(uint32_t v) { return v >= 0x40000000 && v < 0xC0000000; }
 // Committed, readable guest memory: the chain is read beside the game's own code, so a word in it
 // may point at a page nobody allocated (an object freed while a level changes), and reading that
 // would take the game down.
-bool Readable(uint32_t address, uint32_t length) {
-  if (!GuestPointer(address)) return false;
+bool Committed(uint32_t address, uint32_t length) {
   auto* memory = rex::system::kernel_state() ? rex::system::kernel_memory() : nullptr;
   auto* heap = memory ? memory->LookupHeap(address) : nullptr;
   rex::memory::HeapAllocationInfo info{};
@@ -75,6 +77,7 @@ bool Readable(uint32_t address, uint32_t length) {
   return (info.state & rex::memory::kMemoryAllocationCommit) && (info.protect & rex::memory::kMemoryProtectRead) &&
          uint64_t(address) + length <= uint64_t(info.base_address) + info.region_size;
 }
+bool Readable(uint32_t address, uint32_t length) { return GuestPointer(address) && Committed(address, length); }
 
 std::string Lower(std::string s) {
   for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -203,6 +206,8 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
   g_user_data = user_data_root;
   // Core of Light's Soul Gem overview reads this file beside the SDK's achievements\ (CoL #214).
   skylanders::CacheSoulGems(user_data_root / "soul_gems" / "41560911.txt", AllGems(), &GemsInSave);
+  // The stars of a run's levels come from the save (portal/save_stars.h).
+  skylanders::WatchStarSaves(&skylanders::portal::TrapTeamStars);
   skylanders::WatchSoulGemSaves(&SlotFiles, &GemFinds, &WholeSlot);
 }
 
@@ -227,7 +232,7 @@ REX_HOOK_RAW(sub_821D3110) {
   if (!level.empty()) {
     if (level != seen_level) {
       seen_level = level;
-      trapteamrecomp::CapFrameRateForLevel(level);
+      trapteamrecomp::BallPullLevel(level);
       if (level.rfind("Level_3", 0) == 0) {
         std::lock_guard lock(g_adventure_mutex);
         g_adventure_level = level;
@@ -273,8 +278,68 @@ REX_HOOK_RAW(sub_821D3110) {
   }
   // The shop character in the hub (seller_hook.cpp); returns at once without a run that has him.
   trapteamrecomp::SellerFrame(ctx, base, level, idle);
+  // Random Soul Gems (run_gem_random): the question mark in the gems and the pickup's message (gem_mark_hook.cpp).
+  trapteamrecomp::GemMarkFrame(base);
   // What the figures still have to save (save_now_hook.cpp).
   trapteamrecomp::SaveNowFrame(base, idle);
-  trapteamrecomp::PaceCappedLevel();
   __imp__sub_821D3110(ctx, base);
+}
+
+// The same level once more, for what a run counts per level.
+//
+// sub_821D04C0, once a frame in the main loop: while nothing loads (0x8288B470 is 0) it takes the name at the request holder's +8
+// and opens that archive (sub_821CF010), and once it is there it puts -1 in the name's place. Every level comes this way: the
+// scripts' "Level - Load - Load to Level" makes the request, and "Portal - Defeat Action", the restart after everybody fell, asks
+// it for the present level. So a request for the level the player is in is a new start. sub_821CF010 alone is no sign: figures
+// and scenes ask for their archives there too, hence the look at the name. A respawn at a checkpoint and a fall ask for no level.
+// Read from the scripts and the code 2026-12-26. Only looks; it counts once the load is done, so a fall of the old level's last
+// moment stays in it.
+namespace {
+
+constexpr uint32_t kLoading = 0x8288B470;
+
+// The level a request for an archive names (UTF-16; "Level_302_Chompywurm", or with a folder before it), "" for any other
+// archive: the figures' and the scenes' go through the same request.
+std::string LevelAsked(uint8_t* base, uint32_t name) {
+  constexpr size_t kLongest = 128;
+  std::string text;
+  // Not only where the game's own objects lie: a name in the SDK's system heap is below 0x40000000.
+  if (!Committed(name, 2)) return text;
+  for (uint32_t at = name; text.size() < kLongest; at += 2) {
+    if (!(at & 0xFFF) && !Committed(at, 2)) return {};
+    const uint16_t c = rex::memory::load_and_swap<uint16_t>(base + at);
+    if (!c) break;
+    if (c > ' ' || !text.empty()) text += c < 128 ? char(c) : '?';
+  }
+  if (text.find('/') == std::string::npos) text = "level/" + text;  // as the game does
+  return LevelOfArchive("/" + text + ".bld");
+}
+
+// A level is asked for: true when it is the one the player is in.
+bool SameLevelAsked(const std::string& level) {
+  const std::string now = skylanders::dev::CurrentLevel();
+  REXLOG_INFO("Level start: {} asked for, the level is {}", level, now.empty() ? "none" : now);
+  return level == now;
+}
+
+}  // namespace
+
+extern "C" void __imp__sub_821D04C0(PPCContext& __restrict ctx, uint8_t* base);
+
+REX_HOOK_RAW(sub_821D04C0) {
+  static bool again = false;  // the level loading now is the one it was; the game's thread only
+  if (!Load32(base, kLoading) && !again) {
+    const uint32_t holder = Load32(base, kHolderPointer);
+    const uint32_t name = GuestPointer(holder) ? Load32(base, holder + 8) : 0;
+    const std::string next = name && name != ~0u ? LevelAsked(base, name) : std::string();
+    const bool same = !next.empty() && SameLevelAsked(next);
+    __imp__sub_821D04C0(ctx, base);
+    again = same && Load32(base, kLoading);  // 0: the game didn't take the request
+    return;
+  }
+  __imp__sub_821D04C0(ctx, base);
+  if (again && !Load32(base, kLoading)) {
+    again = false;
+    skylanders::dev::LevelStartedAgain("asked for once more");
+  }
 }

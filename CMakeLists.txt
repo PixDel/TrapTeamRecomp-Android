@@ -58,7 +58,7 @@ set(TRAPTEAMRECOMP_SOURCES
     src/main.cpp
     src/game/controller_picture.cpp
     src/game/kernel_stubs.cpp
-    src/game/level_frame_cap.cpp
+    src/game/player_health.cpp
     src/game/portal_prompt_watch.cpp
     src/game/game_fonts.cpp
     src/game/game_text.cpp
@@ -68,19 +68,26 @@ set(TRAPTEAMRECOMP_SOURCES
     src/localization.cpp
     src/settings_pages.cpp
     src/hooks/attribute_cheats_hook.cpp
+    src/hooks/ball_pull_hook.cpp
     src/hooks/figure_intro_hook.cpp
+    src/hooks/frame_step_hook.cpp
     src/hooks/frame_time_hook.cpp
     src/hooks/gpu_wait_hook.cpp
     src/hooks/fxaa_scale_hook.cpp
+    src/hooks/gem_mark_hook.cpp
     src/hooks/intro_skip_hook.cpp
     src/hooks/level_finish_hook.cpp
     src/hooks/multiplier_cheats_hook.cpp
     src/hooks/nightmare_hook.cpp
     src/hooks/physics_rest_hook.cpp
+    src/hooks/photo_marks_hook.cpp
+    src/hooks/photo_mode_hook.cpp
+    src/hooks/photo_walls_hook.cpp
     src/hooks/post_effects_hook.cpp
     src/hooks/save_now_hook.cpp
     src/hooks/scene_size_hook.cpp
     src/hooks/seller_hook.cpp
+    src/hooks/shop_store_hook.cpp
     src/hooks/ultrawide_hook.cpp
     src/hooks/script_cheats_hook.cpp
     src/hooks/soul_gem_hook.cpp

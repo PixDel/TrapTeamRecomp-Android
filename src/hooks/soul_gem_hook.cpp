@@ -35,18 +35,23 @@
 #include <rex/system/xmemory.h>
 
 #include "dev/where.h"
+#include "hooks/gem_mark_hook.h"
 #include "hooks/script_objects.h"
+#include "hooks/shop_store_hook.h"
 
 namespace {
 
 // The gem macros by name (Trap Team's Academy snapshot, runs\kit\tt_image): Giants' pickup signal first, then the
-// level objective's count, the gem's map tag, the gem toy's creation and the preview's data-mining event.
+// level objective's count, the gem's map tag, the gem toy's creation and the preview's data-mining event. The last two are
+// the message on the screen, for random Soul Gems (gem_mark_hook.cpp).
 constexpr const char* kGemMacros[] = {
     "System - Achievements - Check Soul Gem Achievement",
     "Objective - Soul Gems Collected",
     "Remove Tag - Soul Gem",
     "Create Toy - Soul Gem",
     "System - Data Mining - Event - Soul Gem Video Start",
+    "UI - Theatrical Report - Soul Gem - Create",
+    "UI - Theatrical Report - Soul Gem - Update",
 };
 constexpr int kGemMacroCount = int(sizeof(kGemMacros) / sizeof(kGemMacros[0]));
 
@@ -124,6 +129,7 @@ void MacroUsed(uint8_t* base, uint32_t op) {
 #endif
   const int index = def < 0x10000 ? -1 : GemMacro(base, def);
   if (index < 0) return;
+  if (index >= 5) trapteamrecomp::GemMessage(base, index == 5);
   // At most 40 lines per macro and session: one that runs every frame shows itself without filling the log.
   if (g_told[index].fetch_add(1, std::memory_order_relaxed) >= 40) return;
   REXLOG_INFO("Soul Gem (script): '{}' in {}", kGemMacros[index], skylanders::dev::CurrentLevel());
@@ -136,5 +142,6 @@ extern "C" void __imp__sub_82268AF8(PPCContext& __restrict ctx, uint8_t* base);
 
 REX_HOOK_RAW(sub_82268AF8) {
   MacroUsed(base, ctx.r3.u32);
+  if (trapteamrecomp::StoreUses(base, ctx.r3.u32)) return;  // the seller's script goes straight to the shop
   __imp__sub_82268AF8(ctx, base);
 }

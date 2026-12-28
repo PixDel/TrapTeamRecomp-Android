@@ -62,11 +62,12 @@ registers = ["r1"]
 # s and the game ran too fast (TrapTeamRecomp #25). Found 2026-11-12 with a write watch on that global
 # at 168 FPS (writers sub_82291130 and its caller sub_821E9788). src/hooks/frame_time_hook.cpp lowers
 # f13 in step with frame_rate_limit above 120 (one frame at the limit); up to 120 the game's own bound
-# stays. f13 is read only by this compare and the store of the bound right after.
+# stays. f13 is read only by this compare and the store of the bound right after. f0 is the measured time
+# and f12 the upper bound: only read, for the steps of frame_step_hook.cpp.
 [[midasm_hook]]
 address = 0x82291174
 name = "FrameTimeFloorHook"
-registers = ["f11", "f13"]
+registers = ["f11", "f13", "f0", "f12"]
 
 [[midasm_hook]]
 address = 0x82285CE0
@@ -131,12 +132,25 @@ registers = ["r30", "r9"]
 [[midasm_hook]]
 address = 0x82288460
 name = "ScriptMultiplyFloatHook"
-registers = ["r30", "f13"]
+registers = ["r30", "f13", "f0"]
 
 [[midasm_hook]]
 address = 0x8228848C
 name = "ScriptMultiplyIntRightHook"
-registers = ["r30", "f11"]
+registers = ["r30", "f11", "f0"]
+
+# The same two products are where the last boss's fight takes its fixed steps per frame (Core of Light #335): the columns'
+# "Destination distance delta * Firewave Speed Multiplier", the rings' "scale delta per frame * my time scale" and every
+# "... * Game Time Scale". src/hooks/frame_step_hook.cpp scales the right value of exactly those by the frame's time (f0,
+# the left value, is only read, for a log line).
+# sub_822888C8 is the scripts' division of a variable by a constant float; 0x82288920 is its fdivs f12,f0,f13 (f0 the left
+# value, f13 the constant). One of those steps passes here: "Game Time Scale / 60". Found 2026-12-27 in saved memory
+# pictures: which function the game binds to an expression with this operator (+0xC, 3) and a constant on the right. Safe:
+# f0 is not read after the instruction, and all other quotients keep it.
+[[midasm_hook]]
+address = 0x82288920
+name = "ScriptDivideFloatHook"
+registers = ["r30", "f0", "f13"]
 
 # 0x822877B4 is just after the stack frame in sub_822877A8, which evaluates a script expression (r3)
 # and assigns it to a variable path (r4), handing r5 on to the assignment (sub_822834D0): the
@@ -316,3 +330,22 @@ address = 0x8266D1C0
 name = "PhysicsRestStackHook"
 registers = ["r1"]
 jump_address_on_true = 0x8266D460
+
+# sub_82271B00 runs a script's displace: a length, a heading and a pitch, added to a place or to a velocity, without any
+# time. The ball puzzles' holes and magnets do that to their balls in every frame, so the balls were pulled harder the more
+# frames there were (Core of Light #230). At 0x82271BEC the length in feet (f13) is about to be turned into metres; r29 is
+# the property, r30 the op, r1 + 80 the reference to the value. Found 2026-12-27 by reading the level's scripts, then the
+# table of the op's class (0x8210A620). src/hooks/ball_pull_hook.cpp scales the length for these pulls by the game's own
+# "Frame Rate Scale", which is 1 at 60 FPS. Safe: all other displaces keep their length, f13 is only read by this
+# instruction before it is written anew, and nothing branches here.
+[[midasm_hook]]
+address = 0x82271BEC
+name = "BallPullHook"
+registers = ["r29", "r30", "r1", "f13"]
+
+# sub_822DFF08 (no entry needed, REX_HOOK_RAW in src/hooks/photo_marks_hook.cpp) puts one actor's model (r4) into the frame's
+# lists of what to draw; sub_822E07F0 calls it for every actor in the scene. The symbols over characters and things are such
+# actors, with models from Content/Models/UI/, and the photo mode leaves them out: the hook returns at once for them. Found
+# 2026-12-26 from the scene's list of actors (sceneState _actorList, [0x8284E968] +0x34): the only code that draws from it.
+# Safe: the function itself leaves without drawing for a see-through actor or a full list, its callers don't look at an
+# answer, and it changes nothing in the actor.
