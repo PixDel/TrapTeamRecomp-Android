@@ -69,6 +69,13 @@ address = 0x82291174
 name = "FrameTimeFloorHook"
 registers = ["f11", "f13", "f0", "f12"]
 
+# sub_821E9788, the level's update once per frame: the way to its call of sub_82291130 (at 0x821E97E0), taken only when it is about to run
+# the scripts. Only a mark, for the turns of turn_step_hook.cpp (which frame a turn belongs to). Found 2026-12-28 from the callers of
+# sub_82291130.
+[[midasm_hook]]
+address = 0x821E97D8
+name = "ScriptsNextHook"
+
 [[midasm_hook]]
 address = 0x82285CE0
 name = "NightmareCheckHook"
@@ -331,6 +338,19 @@ name = "PhysicsRestStackHook"
 registers = ["r1"]
 jump_address_on_true = 0x8266D460
 
+# 0x8228511C is where a running slide of a value (the scripts' "slide value") ends because somebody else changed the value by more
+# than 0.0001. At a high frame rate (146 FPS for a long slide, 46 for a short one) a slide back begins with less, so the slide before it went on, set its
+# target once more, and the new one ended: the blocks in the wall of Giants' Drill-X level stood still (Core of Light #367).
+# r31 = the slide, f13 = the value now. Found 2026-12-29 from a run at 140 FPS and the function's code. src/hooks/slide_hook.cpp
+# ends the older slide when a newer one of the same value wrote exactly this value. Safe: only reached when the value isn't the
+# slide's own any more, it takes the branch the game takes for any larger change, and nothing happens with a frame rate limit
+# up to 30.
+[[midasm_hook]]
+address = 0x8228511C
+name = "SlideHandoverHook"
+registers = ["r31", "f13"]
+jump_address_on_true = 0x82285260
+
 # sub_82271B00 runs a script's displace: a length, a heading and a pitch, added to a place or to a velocity, without any
 # time. The ball puzzles' holes and magnets do that to their balls in every frame, so the balls were pulled harder the more
 # frames there were (Core of Light #230). At 0x82271BEC the length in feet (f13) is about to be turned into metres; r29 is
@@ -342,6 +362,16 @@ jump_address_on_true = 0x8266D460
 address = 0x82271BEC
 name = "BallPullHook"
 registers = ["r29", "r30", "r1", "f13"]
+
+# sub_82299F58 gives a free body the push of a character that walks against it. At 0x8229A694 the most the push may be is
+# made (f9 = the character's strength x the frame time, f13), at 0x8229A6A4 it is used. The step of a frame falls into two
+# such pushes at 30 FPS and into one at 60 and above, so balls were pushed half as hard there (Core of Light #230). Found
+# 2026-12-28 with a log of every push. src/hooks/ball_pull_hook.cpp doubles the limit from 60 FPS on, in the levels with ball
+# puzzles only. Safe: f9 is only read by the fneg at 0x8229A6A4 and nothing branches in between.
+[[midasm_hook]]
+address = 0x8229A69C
+name = "BallPushHook"
+registers = ["f9", "f13"]
 
 # sub_822DFF08 (no entry needed, REX_HOOK_RAW in src/hooks/photo_marks_hook.cpp) puts one actor's model (r4) into the frame's
 # lists of what to draw; sub_822E07F0 calls it for every actor in the scene. The symbols over characters and things are such

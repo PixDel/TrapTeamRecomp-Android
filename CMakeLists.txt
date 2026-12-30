@@ -58,6 +58,7 @@ set(TRAPTEAMRECOMP_SOURCES
     src/main.cpp
     src/game/controller_picture.cpp
     src/game/kernel_stubs.cpp
+    src/game/level_frame_cap.cpp
     src/game/player_health.cpp
     src/game/portal_prompt_watch.cpp
     src/game/game_fonts.cpp
@@ -88,6 +89,8 @@ set(TRAPTEAMRECOMP_SOURCES
     src/hooks/scene_size_hook.cpp
     src/hooks/seller_hook.cpp
     src/hooks/shop_store_hook.cpp
+    src/hooks/slide_hook.cpp
+    src/hooks/turn_step_hook.cpp
     src/hooks/ultrawide_hook.cpp
     src/hooks/script_cheats_hook.cpp
     src/hooks/soul_gem_hook.cpp
