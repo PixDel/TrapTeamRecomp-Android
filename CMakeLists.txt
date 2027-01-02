@@ -70,6 +70,7 @@ set(TRAPTEAMRECOMP_SOURCES
     src/settings_pages.cpp
     src/hooks/attribute_cheats_hook.cpp
     src/hooks/ball_pull_hook.cpp
+    src/hooks/train_fight_hook.cpp
     src/hooks/figure_intro_hook.cpp
     src/hooks/frame_step_hook.cpp
     src/hooks/frame_time_hook.cpp
@@ -89,11 +90,14 @@ set(TRAPTEAMRECOMP_SOURCES
     src/hooks/scene_size_hook.cpp
     src/hooks/seller_hook.cpp
     src/hooks/shop_store_hook.cpp
+    src/hooks/portal_mixer.cpp
     src/hooks/slide_hook.cpp
     src/hooks/turn_step_hook.cpp
     src/hooks/ultrawide_hook.cpp
     src/hooks/script_cheats_hook.cpp
     src/hooks/soul_gem_hook.cpp
+    src/hooks/speaker_codec_hook.cpp
+    src/hooks/water_ripple_hook.cpp
     src/hooks/where_hook.cpp
     src/hooks/player_place_hook.cpp
 )
